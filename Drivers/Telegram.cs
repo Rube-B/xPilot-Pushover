@@ -1,30 +1,23 @@
 using System.Collections.Generic;
-using System.Threading.Tasks;
 
-namespace vPilot_Pushover.Drivers {
-    internal class Telegram : HttpNotifierBase {
+namespace xPilotPushover.Drivers;
 
-        private string _botToken;
-        private string _chatId;
+internal sealed class Telegram : INotifier
+{
+    private readonly string _botToken, _chatId;
 
-        protected override void Configure(NotifierConfig config) {
-            _botToken = config.TelegramBotToken;
-            _chatId = config.TelegramChatId;
-        }
+    public Telegram(IniFile ini)
+    {
+        _botToken = ini.Read("Telegram", "BotToken");
+        _chatId = ini.Read("Telegram", "ChatId");
+    }
 
-        public override bool HasValidConfig() {
-            return !string.IsNullOrWhiteSpace(_botToken) && !string.IsNullOrWhiteSpace(_chatId);
-        }
+    public bool HasValidConfig() => _botToken.Length > 0 && _chatId.Length > 0;
 
-        public override async Task SendMessageAsync(string text, string title = "", int priority = 0, string source = "notification") {
-            var values = new Dictionary<string, string>
-            {
-                { "chat_id", _chatId },
-                { "text", string.IsNullOrEmpty(title) ? text : $"{title}\n\n{text}" }
-            };
+    public string Url => "https://api.telegram.org/bot" + _botToken + "/sendMessage";
 
-            await PostFormAsync($"https://api.telegram.org/bot{_botToken}/sendMessage", values, source);
-        }
-
+    public Dictionary<string, string> Form(string message, string title, int priority)
+    {
+        return new Dictionary<string, string> { ["chat_id"] = _chatId, ["text"] = title.Length > 0 ? title + "\n\n" + message : message };
     }
 }

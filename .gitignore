@@ -1,7 +1,5 @@
 .vs/
-Directory.Build.props
-bin/Debug/*
-bin/Release/*
-obj/*
-!bin/Debug/vPilot-Pushover.ini
-!bin/Release/vPilot-Pushover.ini
+.vscode/
+bin/
+obj/
+*.user

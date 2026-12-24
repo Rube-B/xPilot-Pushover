@@ -1,31 +1,24 @@
+using System;
 using System.Collections.Generic;
-using System.Threading.Tasks;
 
-namespace vPilot_Pushover.Drivers {
-    internal class Gotify : HttpNotifierBase {
+namespace xPilotPushover.Drivers;
 
-        private string _url;
-        private string _token;
+internal sealed class Gotify : INotifier
+{
+    private readonly string _url, _token;
 
-        protected override void Configure(NotifierConfig config) {
-            _url = config.GotifyUrl;
-            _token = config.GotifyToken;
-        }
+    public Gotify(IniFile ini)
+    {
+        _url = ini.Read("Gotify", "Url").TrimEnd('/');
+        _token = ini.Read("Gotify", "Token");
+    }
 
-        public override bool HasValidConfig() {
-            return !string.IsNullOrWhiteSpace(_url) && !string.IsNullOrWhiteSpace(_token);
-        }
+    public bool HasValidConfig() => _url.Length > 0 && _token.Length > 0;
 
-        public override async Task SendMessageAsync(string text, string title = "", int priority = 0, string source = "notification") {
-            var values = new Dictionary<string, string>
-            {
-                { "title", title },
-                { "message", text },
-                { "priority", priority.ToString() }
-            };
+    public string Url => _url + "/message?token=" + Uri.EscapeDataString(_token);
 
-            await PostFormAsync($"{_url}/message?token={_token}", values, source);
-        }
-
+    public Dictionary<string, string> Form(string message, string title, int priority)
+    {
+        return new Dictionary<string, string> { ["title"] = title, ["message"] = message, ["priority"] = priority.ToString() };
     }
 }

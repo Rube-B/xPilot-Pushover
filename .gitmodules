@@ -1,0 +1,3 @@
+[submodule "plugin-sdk"]
+	path = plugin-sdk
+	url = https://github.com/xpilot-project/plugin-sdk.git

@@ -1,105 +1,69 @@
 using System;
 using System.Collections.Generic;
-using System.Net.Http;
 using System.Text.RegularExpressions;
-using System.Threading.Tasks;
-using System.Timers;
+using System.Threading;
 
-namespace vPilot_Pushover {
+namespace xPilotPushover;
 
-    internal class Acars {
+// Reads Hoppie ACARS messages for your callsign. It only peeks, so your aircraft still receives them.
+internal sealed class Acars
+{
+    private readonly Regex _message = new Regex(@"\{(\d+)\s(\w+)\s(\w+)\s\{([^\}]+)\}\}");
+    private readonly Regex _dataPrefix = new Regex(@"\/data\d\/\d+\/\d*\/.+\/");
+    private readonly Sender _sender;
+    private readonly Action<string> _log;
+    private readonly string _logon;
+    private readonly int _priority;
+    private CancellationTokenSource _running;
 
-        private static readonly Regex HoppieMessagePattern =
-            new Regex(@"\{(\d+)\s(\w+)\s(\w+)\s\{([^\}]+)\}\}", RegexOptions.Compiled);
-        private static readonly Regex DataPrefixPattern =
-            new Regex(@"\/data\d\/\d+\/\d*\/.+\/", RegexOptions.Compiled);
+    public Acars(Sender sender, Action<string> log, string logon, int priority)
+    {
+        _sender = sender;
+        _log = log;
+        _logon = logon;
+        _priority = priority;
+    }
 
-        private const string HoppieBaseUrl = "http://www.hoppie.nl/acars/system/connect.html";
-        private const double PollIntervalMs = 45 * 1000;
-
-        private readonly Timer _hoppieTimer = new Timer();
-        private readonly HashSet<string> _seenKeys = new HashSet<string>();
-
-        private Main _plugin;
-        private INotifier _notifier;
-        private string _logon;
-        private int _priority;
-        private bool _cacheLoaded;
-
-        public void Initialize(Main main, INotifier notifier, string logon, int priority) {
-            _plugin = main;
-            _notifier = notifier;
-            _logon = logon;
-            _priority = priority;
-
-            _hoppieTimer.Elapsed += OnHoppieTimerElapsed;
-            _hoppieTimer.Interval = PollIntervalMs;
-        }
-
-        public void Start() {
-            _hoppieTimer.Start();
-            _plugin.SendDebug("[ACARS] Starting ACARS");
-            _ = FetchHoppieAsync();
-        }
-
-        public void Stop() {
-            _hoppieTimer.Stop();
-            _plugin.SendDebug("[ACARS] Stopping ACARS");
-        }
-
-        // async void is required by the ElapsedEventHandler signature; the actual work
-        // lives in FetchHoppieAsync, which never throws.
-        private async void OnHoppieTimerElapsed(object sender, ElapsedEventArgs e) {
-            await FetchHoppieAsync();
-        }
-
-        private async Task FetchHoppieAsync() {
-            string callsign = _plugin.ConnectedCallsign;
-            if (callsign == null) {
-                _plugin.SendDebug("[ACARS] FetchHoppie aborted due to missing callsign");
-                return;
-            }
-
-            string url = $"{HoppieBaseUrl}?logon={_logon}&from={callsign}&type=peek&to=SERVER";
-            _plugin.SendDebug($"[ACARS] Fetching Hoppie data with callsign {callsign}");
-
-            try {
-                HttpResponseMessage response = await Http.Client.GetAsync(url);
-                if (response.IsSuccessStatusCode) {
-                    ParseHoppie(await response.Content.ReadAsStringAsync());
-                } else {
-                    _plugin.SendDebug($"[ACARS] Hoppie request failed with status code: {response.StatusCode}");
+    public void Start(string callsign)
+    {
+        Stop();
+        _running = new CancellationTokenSource();
+        var stop = _running.Token;
+        var url = "https://www.hoppie.nl/acars/system/connect.html?logon=" + Uri.EscapeDataString(_logon) +
+                  "&from=" + Uri.EscapeDataString(callsign) + "&type=peek&to=SERVER";
+        _sender.InBackground(() =>
+        {
+            var seen = new HashSet<string>();
+            var first = true;
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    var reply = Sender.Get(url);
+                    if (reply.StartsWith("ok", StringComparison.Ordinal))
+                    {
+                        var found = _message.Matches(reply);
+                        for (var i = 0; i < found.Count; i++)
+                        {
+                            var g = found[i].Groups;
+                            var text = _dataPrefix.Replace(g[4].Value, "").Replace("@", "");
+                            // The first check only remembers messages from before you connected
+                            if (seen.Add(g[1].Value) && !first && text.Length > 0 && !stop.IsCancellationRequested)
+                                _sender.Send(text, g[2].Value + " (" + g[3].Value.ToUpperInvariant() + ")", _priority);
+                        }
+                        first = false;
+                    }
+                    else _log("Hoppie refused the request. Check LogonCode in xPilot-Pushover.ini.");
                 }
-            } catch (Exception ex) {
-                _plugin.SendDebug($"[ACARS] Hoppie request error: {ex.Message}");
+                catch (Exception ex) { _log("Hoppie is not reachable (" + ex.GetType().Name + ")."); }
+                stop.WaitHandle.WaitOne(TimeSpan.FromSeconds(45));
             }
-        }
+        });
+    }
 
-        private void ParseHoppie(string response) {
-            if (!response.StartsWith("ok", StringComparison.Ordinal)) {
-                _plugin.SendDebug("[ACARS] okCheck Error: " + response);
-                return;
-            }
-
-            foreach (Match match in HoppieMessagePattern.Matches(response)) {
-                string key = match.Groups[1].Value;
-                if (!_seenKeys.Add(key)) {
-                    continue;
-                }
-
-                string from = match.Groups[2].Value;
-                string type = match.Groups[3].Value;
-                string message = DataPrefixPattern.Replace(match.Groups[4].Value, "").Replace("@", "");
-
-                if (_cacheLoaded && !string.IsNullOrEmpty(message)) {
-                    _ = _notifier.SendMessageAsync(message, $"{from} ({type.ToUpper()})", _priority, "ACARS message (Hoppie)");
-                }
-
-                _plugin.SendDebug($"[ACARS] Cached {key} with message: {message}");
-            }
-
-            _cacheLoaded = true;
-        }
-
+    public void Stop()
+    {
+        _running?.Cancel();
+        _running = null;
     }
 }
